@@ -17,9 +17,9 @@ jobs:
       - name: Egg JSON matches src/
         run: |
           mkdir -p /tmp/committed
-          cp egg-rusttalk.json egg-rusttalk-plcn_v2.json /tmp/committed/
+          cp egg-rusttalk.json egg-rusttalk-plcn_v2.json egg-rusttalk-experimental.json /tmp/committed/
           pwsh -NoProfile -File src/build-egg.ps1
-          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json; do
+          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json egg-rusttalk-experimental.json; do
             diff <(jq -S . "/tmp/committed/$f") <(jq -S . "$f")
           done
 
@@ -28,10 +28,15 @@ jobs:
           jq -e '.meta.version == "PLCN_v3" and (.startup_commands.Default | length > 0)
                  and (.scripts.installation.script | length > 0) and (.variables | length > 0)' egg-rusttalk.json
           jq -e '.meta.version == "PLCN_v2" and (.startup | length > 0)' egg-rusttalk-plcn_v2.json
+          # The experimental egg is its own place on a panel: its own UUID and image.
+          jq -e '.meta.version == "PLCN_v3" and (.name | test("experimental"))
+                 and (.uuid != "6b0f3c52-9a51-4d1e-8f43-2c7e5d1a9b70")
+                 and ([.variables[] | select(.env_variable == "RUSTTALK_API_REPO")][0].default_value
+                      == "voiddeficit/rusttalk-api")' egg-rusttalk-experimental.json
 
       - name: Embedded scripts are valid bash
         run: |
-          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json; do
+          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json egg-rusttalk-experimental.json; do
             jq -r .scripts.installation.script "$f" > /tmp/install.sh
             bash -n /tmp/install.sh
             sed -n "/^cat > start.sh <<'START'$/,/^START$/p" /tmp/install.sh | sed '1d;$d' > /tmp/start.sh

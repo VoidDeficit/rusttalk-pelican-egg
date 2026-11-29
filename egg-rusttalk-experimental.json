@@ -1,0 +1,257 @@
+{
+    "_comment":  "RustTalk server on experimental builds. Private egg, not official.",
+    "meta":  {
+                 "version":  "PLCN_v3",
+                 "update_url":  "https://raw.githubusercontent.com/VoidDeficit/rusttalk-pelican-egg/main/egg-rusttalk-experimental.json"
+             },
+    "exported_at":  "2026-11-29T00:00:00+00:00",
+    "name":  "RustTalk Server (experimental)",
+    "author":  "selfhost@rusttalk.invalid",
+    "uuid":  "3f6a1c8e-0d94-4b57-b2a1-9e7c5d3f8a46",
+    "description":  "Experimental RustTalk server that also stores the new Connections cards (the links and the game on a profile). Same API, LiveKit and Caddy in one container, built from the RustTalk branch voiddeficit/rusttalk-next on connections-experimental. Expect breakage between builds; not for a server you rely on.",
+    "tags":  [
+                 "voice",
+                 "chat",
+                 "rusttalk"
+             ],
+    "features":  [
+
+                 ],
+    "docker_images":  {
+                          "Debian":  "ghcr.io/pelican-eggs/yolks:debian"
+                      },
+    "file_denylist":  [
+
+                      ],
+    "startup_commands":  {
+                             "Default":  "bash ./start.sh"
+                         },
+    "config":  {
+                   "files":  "{}",
+                   "startup":  "{\"done\": \"API listening on port 8080\"}",
+                   "logs":  "{}",
+                   "stop":  "^C"
+               },
+    "scripts":  {
+                    "installation":  {
+                                         "script":  "#!/bin/bash\n# RustTalk server install for Pelican. Runs as root in the installer container\n# with the server\u0027s files at /mnt/server. Reinstalling updates the programs and\n# scripts only; data/ (database, server.key, files), tls/ and backups/ stay.\nset -euo pipefail\n\napt-get update -qq\napt-get install -y -qq --no-install-recommends \\\n  curl openssl ca-certificates tar gzip coreutils grep sed perl sqlite3 \u003e/dev/null\n\ncd /mnt/server\nmkdir -p bin data tls caddy\nchmod 700 data tls\n\ncase \"$(uname -m)\" in\n  x86_64) ARCH=amd64 ;;\n  aarch64 | arm64) ARCH=arm64 ;;\n  *) echo \"Unsupported CPU: $(uname -m)\"; exit 1 ;;\nesac\nLIVEKIT_VERSION=\"1.13.11\"\nCADDY_VERSION=\"2.11.4\"\ntmp=$(mktemp -d)\ntrap \u0027rm -rf \"$tmp\"\u0027 EXIT\n\ncat \u003e update-api.sh \u003c\u003c\u0027UPDATE\u0027\n#!/bin/bash\n# Installs or updates bin/rusttalk-api in the server folder \u003cdir\u003e from the\n# RustTalk image on ghcr.io (RUSTTALK_API_REPO, default rusttalkcrew/rusttalk-api).\n# \u003cspec\u003e is:\n#   latest         newest release\n#   0.12           newest 0.12.x release\n#   0.12.0         exactly this release\n#   experimental   newest experimental build (moving tag, one per CPU type)\n#   exp-1a2b3c4    exactly that experimental build\n# Needs only curl, coreutils, tar, gzip, grep and perl, so it runs both in the\n# installer and in the server container on every start.\nset -euo pipefail\ndir=\"$1\"\nspec=\"${2:-latest}\"\nspec=\"${spec#v}\"\ncd \"$dir\"\nmkdir -p bin\n\ncase \"$(uname -m)\" in\n  x86_64) arch=amd64 ;;\n  aarch64 | arm64) arch=arm64 ;;\n  *) echo \"Unsupported CPU: $(uname -m)\" \u003e\u00262; exit 1 ;;\nesac\n\nrepo=\"${RUSTTALK_API_REPO:-rusttalkcrew/rusttalk-api}\"\ntoken=$(curl -fsSL --max-time 20 \"https://ghcr.io/token?scope=repository:${repo}:pull\" |\n  sed -n \u0027s/.*\"token\":\"\\([^\"]*\\)\".*/\\1/p\u0027)\n[ -n \"$token\" ] || { echo \"Could not reach ghcr.io\" \u003e\u00262; exit 1; }\naccept=\"application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json\"\nreg() { curl -fsSL --max-time 300 -H \"Authorization: Bearer ${token}\" -H \"Accept: ${accept}\" \"https://ghcr.io/v2/${repo}/$1\" \"${@:2}\"; }\n\n# Which image tag holds this spec, and what to remember as its version.\ntag=\"\"\nversion=\"\"\ndigest=\"\"\nis_release=\"\"\nif [[ \"$spec\" =~ ^exp-[0-9a-f]{7,40}$ ]]; then\n  version=\"$spec\"\n  tag=\"${spec}-${arch}\"\nelif [ \"$spec\" = experimental ]; then\n  version=experimental\n  tag=\"experimental-${arch}\"\nelif [[ \"$spec\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then\n  version=\"$spec\"\n  tag=\"${version}-${arch}\"\n  is_release=1\nelse\n  if [ \"$spec\" = latest ]; then\n    pattern=\u0027^[0-9]+\\.[0-9]+\\.[0-9]+$\u0027\n  elif [[ \"$spec\" =~ ^[0-9]+\\.[0-9]+$ ]]; then\n    pattern=\"^${spec//./\\\\.}\\\\.[0-9]+\\$\"\n  else\n    echo \"Invalid RUSTTALK_VERSION \u0027${spec}\u0027. Use latest, a series like 0.12, a version like 0.12.0, experimental or an exp- tag.\" \u003e\u00262\n    exit 1\n  fi\n  version=$(reg \"tags/list?n=10000\" | grep -o \u0027\"[^\"]*\"\u0027 | tr -d \u0027\"\u0027 | grep -E \"$pattern\" | sort -V | tail -n1 || true)\n  [ -n \"$version\" ] || { echo \"No RustTalk release matches \u0027${spec}\u0027\" \u003e\u00262; exit 1; }\n  tag=\"${version}-${arch}\"\n  is_release=1\nfi\n\ninstalled=$(cat bin/VERSION 2\u003e/dev/null || true)\nmanifest=\"\"\nif [ \"$version\" = experimental ]; then\n  # A moving tag: compare what the tag points at now with what was installed,\n  # so a restart picks up a newer experimental build and nothing else.\n  manifest=$(reg \"manifests/${tag}\")\n  digest=$(printf \u0027%s\u0027 \"$manifest\" | sha256sum | cut -d\u0027 \u0027 -f1)\n  if [ -f bin/rusttalk-api ] \u0026\u0026 [ \"$(cat bin/DIGEST 2\u003e/dev/null || true)\" = \"$digest\" ]; then\n    echo \"[rusttalk] RustTalk experimental is up to date.\"\n    exit 0\n  fi\nelif [ -f bin/rusttalk-api ] \u0026\u0026 [ \"$installed\" = \"$version\" ]; then\n  echo \"[rusttalk] RustTalk ${version} is up to date.\"\n  exit 0\nfi\n# \"latest\" and a series never go back to an older release.\nif [ -f bin/rusttalk-api ] \u0026\u0026 [ -n \"$installed\" ] \u0026\u0026 [ -n \"$is_release\" ] \u0026\u0026 [ \"$version\" != \"$spec\" ] \u0026\u0026\n  [[ \"$installed\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]] \u0026\u0026\n  [ \"$(printf \u0027%s\\n%s\\n\u0027 \"$installed\" \"$version\" | sort -V | tail -n1)\" = \"$installed\" ]; then\n  echo \"[rusttalk] RustTalk ${installed} is newer than ${version}; keeping it.\"\n  exit 0\nfi\n\necho \"[rusttalk] Downloading RustTalk ${version} (${arch})...\"\ntmp=$(mktemp -d)\ntrap \u0027rm -rf \"$tmp\"\u0027 EXIT\n[ -n \"$manifest\" ] || manifest=$(reg \"manifests/${tag}\")\nfound=\"\"\n# The binary sits in one of the last layers; the config blob is skipped because\n# it is not a tar archive.\nfor blob in $(echo \"$manifest\" | grep -o \u0027sha256:[0-9a-f]\\{64\\}\u0027 | tac); do\n  reg \"blobs/${blob}\" -o \"$tmp/blob\"\n  echo \"${blob#sha256:}  $tmp/blob\" | sha256sum -c --quiet -\n  if tar -xzf \"$tmp/blob\" -C \"$tmp\" usr/local/bin/rusttalk-api 2\u003e/dev/null; then\n    found=1\n    break\n  fi\ndone\n[ -n \"$found\" ] || { echo \"rusttalk-api not found in image ${tag}\" \u003e\u00262; exit 1; }\nnew=\"$tmp/usr/local/bin/rusttalk-api\"\n\n# The API calls LiveKit at the fixed address http://livekit:7880, which only\n# exists in the Compose network. Here LiveKit runs in the same container, so\n# swap the host for \"127.0.1\": same length, and URL parsers read it as 127.0.0.1.\nif [ \"$(LC_ALL=C grep -c -a \u0027http://livekit:7880/\u0027 \"$new\")\" = 1 ] \u0026\u0026 command -v perl \u003e/dev/null; then\n  perl -0777 -pi -e \u0027s|http://livekit:7880/|http://127.0.1:7880/|\u0027 \"$new\"\nelse\n  echo \"[rusttalk] WARNING: could not set the voice control address in ${version}; start.sh will try a DNS alias.\" \u003e\u00262\nfi\nchmod 755 \"$new\"\n\n# Back up the database before a new version migrates it. Keep the last three.\nif [ -n \"$installed\" ] \u0026\u0026 [ -f data/rusttalk.sqlite3 ]; then\n  if command -v sqlite3 \u003e/dev/null; then\n    mkdir -p backups \u0026\u0026 chmod 700 backups\n    backup=\"backups/rusttalk-${installed}-$(date -u +%Y%m%dT%H%M%SZ).sqlite3\"\n    (umask 077 \u0026\u0026 sqlite3 data/rusttalk.sqlite3 \".backup \u0027${backup}\u0027\")\n    echo \"[rusttalk] Database backed up to ${backup}\"\n    # shellcheck disable=SC2012 # names are ours, no odd characters\n    ls -1t backups/rusttalk-*.sqlite3 | tail -n +4 | xargs -r rm -f\n  else\n    echo \"[rusttalk] WARNING: sqlite3 missing, no database backup before the update.\" \u003e\u00262\n  fi\nfi\n\n[ -f bin/rusttalk-api ] \u0026\u0026 cp -p bin/rusttalk-api bin/rusttalk-api.previous\nmv -f \"$new\" bin/rusttalk-api\necho \"$version\" \u003e bin/VERSION\nif [ -n \"$digest\" ]; then\n  echo \"$digest\" \u003e bin/DIGEST\nelse\n  rm -f bin/DIGEST\nfi\necho \"[rusttalk] Installed RustTalk ${version}${installed:+ (was ${installed})}.\"\nUPDATE\nchmod 755 update-api.sh\n\necho \"== RustTalk API (${RUSTTALK_VERSION:-latest}) from ghcr.io/${RUSTTALK_API_REPO:-rusttalkcrew/rusttalk-api}\"\nbash ./update-api.sh /mnt/server \"${RUSTTALK_VERSION:-latest}\"\n\necho \"== LiveKit ${LIVEKIT_VERSION}\"\nlk=\"livekit_${LIVEKIT_VERSION}_linux_${ARCH}.tar.gz\"\ncurl -fsSL -o \"$tmp/$lk\" \"https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/${lk}\"\ncurl -fsSL -o \"$tmp/lk.sums\" \"https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/checksums.txt\"\n(cd \"$tmp\" \u0026\u0026 grep \" ${lk}\\$\" lk.sums | sha256sum -c --quiet -)\ntar -xzf \"$tmp/$lk\" -C \"$tmp\" livekit-server\ninstall -m 755 \"$tmp/livekit-server\" bin/livekit-server\n\necho \"== Caddy ${CADDY_VERSION}\"\ncd_tar=\"caddy_${CADDY_VERSION}_linux_${ARCH}.tar.gz\"\ncurl -fsSL -o \"$tmp/$cd_tar\" \"https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/${cd_tar}\"\ncurl -fsSL -o \"$tmp/caddy.sums\" \"https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_checksums.txt\"\n(cd \"$tmp\" \u0026\u0026 grep \" ${cd_tar}\\$\" caddy.sums | sha512sum -c --quiet -)\ntar -xzf \"$tmp/$cd_tar\" -C \"$tmp\" caddy\ninstall -m 755 \"$tmp/caddy\" bin/caddy\n\n# Self-signed certificate for IP-only mode, made once. Its pin goes into\n# invites, so keep tls/ across reinstalls (delete it only if the IP changes).\nif [ ! -f tls/cert.pem ]; then\n  if [ -z \"${RUSTTALK_IP:-}\" ]; then echo \"Set RUSTTALK_IP before installing.\"; exit 1; fi\n  echo \"== Creating self-signed certificate for ${RUSTTALK_IP}\"\n  (umask 077 \u0026\u0026 openssl req -batch -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \\\n    -days 36500 -subj \"/CN=${RUSTTALK_IP}\" -addext \"subjectAltName=IP:${RUSTTALK_IP}\" \\\n    -keyout tls/key.pem -out tls/cert.pem)\nfi\nopenssl x509 -in tls/cert.pem -outform DER | openssl dgst -sha256 -binary |\n  openssl base64 -A | tr \u0027/+\u0027 \u0027_-\u0027 | tr -d \u0027=\u0027 \u003e tls/pin\necho \"TLS pin: $(cat tls/pin)\"\n\ncat \u003e start.sh \u003c\u003c\u0027START\u0027\n#!/bin/bash\n# Runs Caddy (HTTPS on the main port), LiveKit (voice) and the RustTalk API in\n# one Pelican container. Written by the egg\u0027s install script; reinstall to reset.\nset -euo pipefail\ncd /home/container\n\nPORT=\"${SERVER_PORT:?no main allocation}\"\nMEDIA=\"${RUSTTALK_MEDIA_PORT:?set RUSTTALK_MEDIA_PORT to your second allocation}\"\nIP=\"${RUSTTALK_IP:?set RUSTTALK_IP to the public IPv4 address}\"\nDOMAIN=\"${RUSTTALK_DOMAIN:-}\"\nfor p in 8080 7880; do\n  if [ \"$PORT\" = \"$p\" ] || [ \"$MEDIA\" = \"$p\" ]; then\n    echo \"Port $p is used inside the container. Pick other allocations.\"; exit 1\n  fi\ndone\n[ \"$PORT\" != \"$MEDIA\" ] || { echo \"Main and media port must differ.\"; exit 1; }\n\nmkdir -p data \u0026\u0026 chmod 700 data\n# The API and LiveKit share this secret. Without a variable, make one once.\nif [ -z \"${LIVEKIT_API_SECRET:-}\" ]; then\n  if [ ! -s data/livekit.secret ]; then\n    (umask 077 \u0026\u0026 od -An -tx1 -N32 /dev/urandom | tr -d \u0027 \\n\u0027 \u003e data/livekit.secret)\n  fi\n  LIVEKIT_API_SECRET=$(cat data/livekit.secret)\nfi\nexport LIVEKIT_API_KEY=rusttalk LIVEKIT_API_SECRET\nexport LIVEKIT_KEYS=\"rusttalk: ${LIVEKIT_API_SECRET}\"\nexport RUSTTALK_DATA_DIR=/home/container/data\n\n# Panel limits use friendly units; the API wants bytes and seconds. Empty\n# leaves the limit unset, so owners choose freely.\nto_api() { # \u003cpanel variable\u003e \u003cAPI variable\u003e \u003cfactor\u003e\n  local value=\"${!1:-}\"\n  if [ -n \"$value\" ]; then\n    [[ \"$value\" =~ ^[0-9]+$ ]] || { echo \"$1 must be a whole number\"; exit 1; }\n    export \"$2=$((value * $3))\"\n  fi\n}\nto_api RUSTTALK_FILE_MAX_MIB RUSTTALK_FILE_MAX_BYTES 1048576\nto_api RUSTTALK_FILE_MEMBER_MIB RUSTTALK_FILE_MEMBER_BYTES 1048576\nto_api RUSTTALK_FILE_SERVER_GIB RUSTTALK_FILE_SERVER_BYTES 1073741824\nto_api RUSTTALK_FILE_TTL_DAYS RUSTTALK_FILE_TTL_SECS 86400\n\n# Look for a newer release on every start (RUSTTALK_VERSION latest or a series\n# like 0.12). Without network the installed version keeps running.\nif ! bash ./update-api.sh /home/container \"${RUSTTALK_VERSION:-latest}\"; then\n  [ -f bin/rusttalk-api ] || { echo \"[rusttalk] No RustTalk API installed. Check the network and reinstall.\"; exit 1; }\n  echo \"[rusttalk] Update check failed; starting RustTalk $(cat bin/VERSION 2\u003e/dev/null || echo \u0027?\u0027).\"\nfi\n\n# The install script points the API\u0027s LiveKit address at 127.0.0.1. If that was\n# not possible, map the name \"livekit\" to this container\u0027s own name, which\n# Docker\u0027s network DNS knows (experimental).\necho \"livekit ${P_SERVER_UUID:-$HOSTNAME}\" \u003e .hostaliases\nexport HOSTALIASES=/home/container/.hostaliases\nif LC_ALL=C grep -q -a \u0027http://127.0.1:7880/\u0027 bin/rusttalk-api; then\n  echo \"[rusttalk] Voice control link: OK (127.0.0.1)\"\nelif getent ahostsv4 livekit \u003e/dev/null 2\u003e\u00261; then\n  echo \"[rusttalk] Voice control link: OK (livekit -\u003e $(getent ahostsv4 livekit | awk \u0027NR==1{print $1}\u0027))\"\nelse\n  echo \"[rusttalk] WARNING: the name \u0027livekit\u0027 does not resolve. Joining voice works,\"\n  echo \"[rusttalk] but the voice member list, moderation and channel limits will not.\"\nfi\n\ncat \u003e livekit.yaml \u003c\u003cEOF\nport: 7880\nrtc:\n  tcp_port: ${MEDIA}\n  udp_port: ${MEDIA}\n  use_external_ip: false\n  use_ice_lite: true\nlogging:\n  json: true\n  level: warn\nwebhook:\n  api_key: rusttalk\n  urls: [\"http://127.0.0.1:8080/internal/livekit\"]\n  filter_params:\n    include_events: [\"participant_joined\", \"participant_left\", \"room_finished\"]\nEOF\n\nif [ -n \"$DOMAIN\" ]; then\n  SITE=\"${DOMAIN}:${PORT}\"\n  # Let\u0027s Encrypt here can only use the TLS-ALPN challenge (no port 80), and\n  # it connects to port 443, so the main allocation has to be 443.\n  TLS=\"tls {\n\t\tissuer acme {\n\t\t\tdisable_http_challenge\n\t\t\talt_tlsalpn_port ${PORT}\n\t\t}\n\t}\"\n  HOST=\"$DOMAIN\"\nelse\n  SITE=\":${PORT}\"\n  TLS=\"tls /home/container/tls/cert.pem /home/container/tls/key.pem\"\n  HOST=\"$IP\"\nfi\ncat \u003e Caddyfile \u003c\u003cEOF\n{\n\tadmin off\n\tpersist_config off\n\tauto_https disable_redirects\n\tstorage file_system /home/container/caddy\n\tservers {\n\t\tprotocols h1 h2\n\t}\n\tlog {\n\t\toutput stdout\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest\u003euri delete\n\t\t\trequest\u003eheaders delete\n\t\t}\n\t}\n}\n\n${SITE} {\n\t${TLS}\n\troute {\n\t\trequest_header -X-Forwarded-For\n\t\treverse_proxy /v1/* 127.0.0.1:8080\n\t\treverse_proxy /rtc* 127.0.0.1:7880\n\t\trespond 404\n\t}\n}\nEOF\n\n# Owner invite: kept out of the console. Each start replaces an unclaimed code.\ncode=$(bin/rusttalk-api owner-invite 2\u003e/dev/null || true)\nid=$(bin/rusttalk-api server-id 2\u003e/dev/null)\n[ \"$PORT\" = 443 ] \u0026\u0026 addr=\"$HOST\" || addr=\"${HOST}:${PORT}\"\n# Behind your own reverse proxy, people connect to its address and its real\n# certificate, so the link carries that address and no pin.\nPUBLIC=\"${RUSTTALK_PUBLIC_ADDRESS:-}\"\nPUBLIC=\"${PUBLIC#https://}\"\nPUBLIC=\"${PUBLIC%/}\"\nPUBLIC=\"${PUBLIC%:443}\"\nif [ -n \"$PUBLIC\" ]; then\n  [[ \"$PUBLIC\" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo \"RUSTTALK_PUBLIC_ADDRESS must look like chat.example.com or chat.example.com:8443\"; exit 1; }\n  addr=\"$PUBLIC\"\n  link=\"rusttalk://${addr}/i/${code}#${id}\"\nelif [ -n \"$DOMAIN\" ]; then\n  link=\"rusttalk://${addr}/i/${code}#${id}\"\nelse\n  link=\"rusttalk://${addr}/i/${code}#${id}.$(cat tls/pin)\"\nfi\nif [ -n \"$code\" ]; then\n  (umask 077 \u0026\u0026 echo \"$link\" \u003e owner-invite.txt)\n  echo \"[rusttalk] Server not claimed yet. The owner link is in the file owner-invite.txt.\"\nelse\n  rm -f owner-invite.txt\nfi\necho \"[rusttalk] Address for the app: ${addr}\"\n\npids=()\ncleanup() { kill \"${pids[@]}\" 2\u003e/dev/null || true; wait 2\u003e/dev/null || true; }\ntrap cleanup EXIT\ntrap \u0027exit 130\u0027 INT TERM\n\nbin/livekit-server --config livekit.yaml --node-ip \"$IP\" \u0026\npids+=($!)\nbin/caddy run --config Caddyfile --adapter caddyfile \u0026\npids+=($!)\nbin/rusttalk-api\nSTART\nchmod 755 start.sh\necho \"== Done. RustTalk $(cat bin/VERSION) installed.\"\n",
+                                         "container":  "ghcr.io/pelican-eggs/installers:debian",
+                                         "entrypoint":  "bash"
+                                     }
+                },
+    "variables":  [
+                      {
+                          "name":  "RustTalk version",
+                          "description":  "experimental = the newest experimental build on every restart. exp-1a2b3c4 = stay on exactly that build. The database is backed up to backups/ before each update.",
+                          "env_variable":  "RUSTTALK_VERSION",
+                          "default_value":  "experimental",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "required",
+                                        "string",
+                                        "max:40",
+                                        "regex:/^[A-Za-z0-9.-]+$/"
+                                    ],
+                          "sort":  1
+                      },
+                      {
+                          "name":  "Public IP",
+                          "description":  "Public IPv4 address of this machine. Used for voice and, without a domain, for invites and the self-signed certificate.",
+                          "env_variable":  "RUSTTALK_IP",
+                          "default_value":  "",
+                          "user_viewable":  true,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "required",
+                                        "ipv4"
+                                    ],
+                          "sort":  2
+                      },
+                      {
+                          "name":  "Voice media port",
+                          "description":  "Port of your SECOND allocation. LiveKit uses it for voice over UDP and TCP. Must match the allocation exactly.",
+                          "env_variable":  "RUSTTALK_MEDIA_PORT",
+                          "default_value":  "7882",
+                          "user_viewable":  true,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "required",
+                                        "integer",
+                                        "between:1024,65535"
+                                    ],
+                          "sort":  3
+                      },
+                      {
+                          "name":  "Domain (optional)",
+                          "description":  "Leave empty for IP mode with a self-signed certificate (recommended here). A domain gets a Let\u0027s Encrypt certificate, but only works if the main allocation is port 443.",
+                          "env_variable":  "RUSTTALK_DOMAIN",
+                          "default_value":  "",
+                          "user_viewable":  true,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "nullable",
+                                        "string",
+                                        "max:253"
+                                    ],
+                          "sort":  4
+                      },
+                      {
+                          "name":  "Public address behind a reverse proxy (optional)",
+                          "description":  "Only if your own reverse proxy (nginx, BunkerWeb, Traefik...) serves this server with a real certificate, e.g. chat.example.com. Invites then use this address and no certificate pin. Point the proxy at https://\u003cnode\u003e:\u003cmain port\u003e and allow WebSockets. Leave RUSTTALK_DOMAIN empty.",
+                          "env_variable":  "RUSTTALK_PUBLIC_ADDRESS",
+                          "default_value":  "",
+                          "user_viewable":  true,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "nullable",
+                                        "string",
+                                        "max:253",
+                                        "regex:/^(https:\\/\\/)?[A-Za-z0-9.-]+(:[0-9]+)?\\/?$/"
+                                    ],
+                          "sort":  4
+                      },
+                      {
+                          "name":  "LiveKit secret (optional)",
+                          "description":  "Shared secret between the API and LiveKit. Leave empty and one is made and kept in data/livekit.secret. Otherwise at least 32 characters (openssl rand -hex 32).",
+                          "env_variable":  "LIVEKIT_API_SECRET",
+                          "default_value":  "",
+                          "user_viewable":  false,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "nullable",
+                                        "string",
+                                        "min:32",
+                                        "max:128"
+                                    ],
+                          "sort":  5
+                      },
+                      {
+                          "name":  "RustTalk image",
+                          "description":  "ghcr.io image the RustTalk API binary comes from, as owner/name. Only change it if you build your own.",
+                          "env_variable":  "RUSTTALK_API_REPO",
+                          "default_value":  "voiddeficit/rusttalk-api",
+                          "user_viewable":  true,
+                          "user_editable":  false,
+                          "rules":  [
+                                        "required",
+                                        "string",
+                                        "max:100",
+                                        "regex:/^[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/"
+                                    ],
+                          "sort":  6
+                      },
+                      {
+                          "name":  "Max file size (MiB)",
+                          "description":  "Largest file people can upload. Owners can choose less in Server settings. Empty: owners choose freely. Default 32.",
+                          "env_variable":  "RUSTTALK_FILE_MAX_MIB",
+                          "default_value":  "32",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  7
+                      },
+                      {
+                          "name":  "Storage per member (MiB)",
+                          "description":  "Most storage one member can use. Owners can choose less. Empty: owners choose freely. Default 500.",
+                          "env_variable":  "RUSTTALK_FILE_MEMBER_MIB",
+                          "default_value":  "500",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  8
+                      },
+                      {
+                          "name":  "Storage per server (GiB)",
+                          "description":  "Most storage all files together can use. Owners can choose less. Empty: owners choose freely. Default 5.",
+                          "env_variable":  "RUSTTALK_FILE_SERVER_GIB",
+                          "default_value":  "5",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  9
+                      },
+                      {
+                          "name":  "File lifetime (days)",
+                          "description":  "Longest time files are kept. Owners can choose less. Empty: owners choose freely. Default 30.",
+                          "env_variable":  "RUSTTALK_FILE_TTL_DAYS",
+                          "default_value":  "30",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  10
+                      },
+                      {
+                          "name":  "Messages kept per channel",
+                          "description":  "Most messages each channel keeps. Owners can choose less. 0 or empty: owners may keep everything. Default 10000.",
+                          "env_variable":  "RUSTTALK_MESSAGE_RETAIN",
+                          "default_value":  "10000",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:0"
+                                    ],
+                          "sort":  11
+                      },
+                      {
+                          "name":  "Rate limits",
+                          "description":  "Loosest rate limit owners can pick: strict, standard or relaxed. Empty: owners choose freely. Default standard.",
+                          "env_variable":  "RUSTTALK_RATE_LIMITS",
+                          "default_value":  "standard",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "string",
+                                        "in:strict,standard,relaxed"
+                                    ],
+                          "sort":  12
+                      },
+                      {
+                          "name":  "Custom emoji per server",
+                          "description":  "Most custom emoji a server can have. Default 100.",
+                          "env_variable":  "RUSTTALK_EMOJI_MAX",
+                          "default_value":  "100",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  13
+                      },
+                      {
+                          "name":  "Stickers per server",
+                          "description":  "Most stickers a server can have. Empty: owners choose freely. Default 50.",
+                          "env_variable":  "RUSTTALK_STICKER_MAX",
+                          "default_value":  "50",
+                          "user_viewable":  true,
+                          "user_editable":  true,
+                          "rules":  [
+                                        "nullable",
+                                        "integer",
+                                        "min:1"
+                                    ],
+                          "sort":  14
+                      }
+                  ]
+}

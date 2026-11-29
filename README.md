@@ -7,6 +7,7 @@ server. Unofficial and not supported by the RustTalk project. The official setup
 |---|---|
 | `egg-rusttalk.json` | The egg (format `PLCN_v3`, current Pelican) |
 | `egg-rusttalk-plcn_v2.json` | Same egg for older Pelican versions |
+| `egg-rusttalk-experimental.json` | The same egg on the experimental RustTalk build (see below) |
 | `src/install.sh`, `src/start.sh`, `src/update-api.sh` | Install, start and update scripts embedded in the egg |
 | `src/build-egg.ps1` | Rebuilds both JSON files from `src/` (run it after every change) |
 
@@ -16,11 +17,34 @@ It runs three programs in one container:
 
 - **Caddy 2.11.4** serves HTTPS on the main port and forwards `/v1/*` to the API and `/rtc` to LiveKit.
 - **LiveKit 1.13.11** handles voice and video. It needs exactly **one** port, used for both TCP and UDP. No port range is needed.
-- **RustTalk API**: RustTalk publishes no server binary, so the install script takes it from the official image
-  `ghcr.io/rusttalkcrew/rusttalk-api:<version>`.
+- **RustTalk API**: RustTalk publishes no server binary, so the install script takes it from an image on
+  ghcr.io: `RUSTTALK_API_REPO` (default `rusttalkcrew/rusttalk-api`, the official one).
 
 Every download is checked against SHA-256 or SHA-512 checksums. The runtime image is `ghcr.io/pelican-eggs/yolks:debian`
 and the installer image is `ghcr.io/pelican-eggs/installers:debian`.
+
+## The experimental egg
+
+`egg-rusttalk-experimental.json` is the same server on an **experimental** RustTalk build. Nothing else differs:
+LiveKit, Caddy and the scripts are the same. The RustTalk API binary comes from
+`ghcr.io/voiddeficit/rusttalk-api` instead of the official image, so the database also has the new
+Connections field (the links and the game a profile shows).
+
+1. Import `egg-rusttalk-experimental.json` (Pelican `PLCN_v3` only; there is no v2 file for it).
+2. Create the server exactly like the normal egg, with the same two allocations.
+3. `RUSTTALK_VERSION` is `experimental`: every restart installs the newest experimental build from the
+   `connections-experimental` branch. Put an exact tag like `exp-1a2b3c4` there to stay on one build
+   (the console shows which one it installed).
+
+Experimental means experimental:
+
+- Builds can be broken, or change the database in ways the next build fixes but the previous one does not.
+- **Back up `data/` before you switch to it, and before you switch back.** A newer database cannot be read
+  by an older RustTalk: to return to the normal egg, restore the backup you took before.
+- Only the client from the same branch can show the new Connections card. Older apps simply ignore it.
+- The image is built by the `Experimental server images` workflow in
+  [VoidDeficit/rusttalk-next](https://github.com/VoidDeficit/rusttalk-next) (branch `connections-experimental`),
+  and published as `exp-<short sha>-<arch>` and `experimental-<arch>`.
 
 ## Import
 
@@ -43,6 +67,7 @@ and the installer image is `ghcr.io/pelican-eggs/installers:debian`.
 | `RUSTTALK_DOMAIN` | no | Leave it empty for IP mode with a self-signed certificate. See Limits. |
 | `RUSTTALK_PUBLIC_ADDRESS` | no | Your domain when your own reverse proxy sits in front, for example `chat.example.com`. See below. |
 | `LIVEKIT_API_SECRET` | no | Leave it empty and a secret is generated once and kept in `data/livekit.secret`. |
+| `RUSTTALK_API_REPO` | no | `owner/name` of the ghcr.io image the API binary comes from. Default `rusttalkcrew/rusttalk-api`; the experimental egg uses `voiddeficit/rusttalk-api`. |
 
 ### Limits for server owners
 

@@ -27,7 +27,7 @@ cat > update-api.sh <<'UPDATE'
 UPDATE
 chmod 755 update-api.sh
 
-echo "== RustTalk API (${RUSTTALK_VERSION:-latest}) from ghcr.io/rusttalkcrew/rusttalk-api"
+echo "== RustTalk API (${RUSTTALK_VERSION:-latest}) from ghcr.io/${RUSTTALK_API_REPO:-rusttalkcrew/rusttalk-api}"
 bash ./update-api.sh /mnt/server "${RUSTTALK_VERSION:-latest}"
 
 echo "== LiveKit ${LIVEKIT_VERSION}"
