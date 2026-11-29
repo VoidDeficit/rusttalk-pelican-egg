@@ -1,0 +1,43 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  egg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows PowerShell and pwsh format JSON differently, so compare content.
+      - name: Egg JSON matches src/
+        run: |
+          mkdir -p /tmp/committed
+          cp egg-rusttalk.json egg-rusttalk-plcn_v2.json /tmp/committed/
+          pwsh -NoProfile -File src/build-egg.ps1
+          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json; do
+            diff <(jq -S . "/tmp/committed/$f") <(jq -S . "$f")
+          done
+
+      - name: JSON parses and has what the Pelican importer reads
+        run: |
+          jq -e '.meta.version == "PLCN_v3" and (.startup_commands.Default | length > 0)
+                 and (.scripts.installation.script | length > 0) and (.variables | length > 0)' egg-rusttalk.json
+          jq -e '.meta.version == "PLCN_v2" and (.startup | length > 0)' egg-rusttalk-plcn_v2.json
+
+      - name: Embedded scripts are valid bash
+        run: |
+          for f in egg-rusttalk.json egg-rusttalk-plcn_v2.json; do
+            jq -r .scripts.installation.script "$f" > /tmp/install.sh
+            bash -n /tmp/install.sh
+            sed -n "/^cat > start.sh <<'START'$/,/^START$/p" /tmp/install.sh | sed '1d;$d' > /tmp/start.sh
+            test -s /tmp/start.sh
+            bash -n /tmp/start.sh
+          done
+
+      - name: ShellCheck
+        run: shellcheck -S warning src/install.sh src/start.sh
