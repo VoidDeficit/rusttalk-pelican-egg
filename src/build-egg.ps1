@@ -15,7 +15,7 @@ function Var($name, $env, $desc, $default, $rules, $view, $edit, $sort) {
 
 $egg = [ordered]@{
     _comment = 'RustTalk server (API + LiveKit + Caddy in one container). Private egg, not official.'
-    meta = [ordered]@{ version = 'PLCN_v3'; update_url = $null }
+    meta = [ordered]@{ version = 'PLCN_v3'; update_url = 'https://raw.githubusercontent.com/VoidDeficit/rusttalk-pelican-egg/main/egg-rusttalk.json' }
     exported_at = '2026-11-29T00:00:00+00:00'
     name = 'RustTalk Server'
     author = 'selfhost@rusttalk.invalid'
@@ -59,6 +59,7 @@ $json = $egg | ConvertTo-Json -Depth 10
 
 # Fallback for older Pelican panels that do not know PLCN_v3 yet.
 $egg.meta.version = 'PLCN_v2'
+$egg.meta.update_url = 'https://raw.githubusercontent.com/VoidDeficit/rusttalk-pelican-egg/main/egg-rusttalk-plcn_v2.json'
 $egg.Insert(11,'startup', 'bash ./start.sh')
 $egg.Remove('startup_commands')
 foreach ($v in $egg.variables) { $v.rules = ($v.rules -join '|') }

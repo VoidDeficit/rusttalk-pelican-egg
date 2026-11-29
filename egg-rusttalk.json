@@ -2,7 +2,7 @@
     "_comment":  "RustTalk server (API + LiveKit + Caddy in one container). Private egg, not official.",
     "meta":  {
                  "version":  "PLCN_v3",
-                 "update_url":  null
+                 "update_url":  "https://raw.githubusercontent.com/VoidDeficit/rusttalk-pelican-egg/main/egg-rusttalk.json"
              },
     "exported_at":  "2026-11-29T00:00:00+00:00",
     "name":  "RustTalk Server",
