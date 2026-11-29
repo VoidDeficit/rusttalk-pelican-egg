@@ -37,7 +37,27 @@ jobs:
             sed -n "/^cat > start.sh <<'START'$/,/^START$/p" /tmp/install.sh | sed '1d;$d' > /tmp/start.sh
             test -s /tmp/start.sh
             bash -n /tmp/start.sh
+            sed -n "/^cat > update-api.sh <<'UPDATE'$/,/^UPDATE$/p" /tmp/install.sh | sed '1d;$d' > /tmp/update-api.sh
+            test -s /tmp/update-api.sh
+            bash -n /tmp/update-api.sh
           done
 
       - name: ShellCheck
-        run: shellcheck -S warning src/install.sh src/start.sh
+        run: shellcheck -S warning src/install.sh src/start.sh src/update-api.sh
+
+      # Resolves and downloads a real release, then runs again to see it is up to date.
+      - name: Updater fetches and patches the API
+        run: |
+          sudo apt-get install -y -qq sqlite3 >/dev/null
+          mkdir -p /tmp/srv/data
+          bash src/update-api.sh /tmp/srv 0.11
+          sqlite3 /tmp/srv/data/rusttalk.sqlite3 'CREATE TABLE t(x); INSERT INTO t VALUES (1);'
+          bash src/update-api.sh /tmp/srv latest
+          test "$(sqlite3 /tmp/srv/backups/rusttalk-0.11.0-*.sqlite3 'SELECT x FROM t')" = 1
+          test -f /tmp/srv/bin/rusttalk-api.previous
+          bash src/update-api.sh /tmp/srv 0.11 | grep -q 'keeping it'
+          test -x /tmp/srv/bin/rusttalk-api
+          grep -q -a 'http://127.0.1:7880/' /tmp/srv/bin/rusttalk-api
+          /tmp/srv/bin/rusttalk-api bogus-command 2>&1 | grep -q usage
+          bash src/update-api.sh /tmp/srv latest | grep -q 'up to date'
+          echo "installed $(cat /tmp/srv/bin/VERSION)"

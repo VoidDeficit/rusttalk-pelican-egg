@@ -1,10 +1,11 @@
-# Builds ../egg-rusttalk.json and ../egg-rusttalk-plcn_v2.json from install.sh and start.sh.
+# Builds ../egg-rusttalk.json and ../egg-rusttalk-plcn_v2.json from install.sh, update-api.sh and start.sh.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $install = [IO.File]::ReadAllText((Join-Path $here 'install.sh'), $utf8) -replace "`r`n", "`n"
 $start = ([IO.File]::ReadAllText((Join-Path $here 'start.sh'), $utf8) -replace "`r`n", "`n").TrimEnd("`n")
-$install = $install.Replace('@@START_SH@@', $start)
+$update = ([IO.File]::ReadAllText((Join-Path $here 'update-api.sh'), $utf8) -replace "`r`n", "`n").TrimEnd("`n")
+$install = $install.Replace('@@START_SH@@', $start).Replace('@@UPDATE_SH@@', $update)
 
 function Var($name, $env, $desc, $default, $rules, $view, $edit, $sort) {
     [ordered]@{
@@ -40,17 +41,19 @@ $egg = [ordered]@{
         }
     }
     variables = @(
-        (Var 'RustTalk version' 'RUSTTALK_VERSION' 'Server version from ghcr.io/rusttalkcrew/rusttalk-api, e.g. 0.12.0. Change it and reinstall to update.' '0.12.0' @('required', 'string', 'regex:/^v?[0-9]+\.[0-9]+(\.[0-9]+)?$/') $true $true 1),
+        (Var 'RustTalk version' 'RUSTTALK_VERSION' 'latest = update to the newest release on every restart. 0.12 = only updates within 0.12.x. 0.12.0 = stay on exactly this version. The database is backed up to backups/ before each update.' 'latest' @('required', 'string', 'max:20', 'regex:/^[A-Za-z0-9.]+$/') $true $true 1),
         (Var 'Public IP' 'RUSTTALK_IP' 'Public IPv4 address of this machine. Used for voice and, without a domain, for invites and the self-signed certificate.' '' @('required', 'ipv4') $true $false 2),
         (Var 'Voice media port' 'RUSTTALK_MEDIA_PORT' 'Port of your SECOND allocation. LiveKit uses it for voice over UDP and TCP. Must match the allocation exactly.' '7882' @('required', 'integer', 'between:1024,65535') $true $false 3),
         (Var 'Domain (optional)' 'RUSTTALK_DOMAIN' 'Leave empty for IP mode with a self-signed certificate (recommended here). A domain gets a Let''s Encrypt certificate, but only works if the main allocation is port 443.' '' @('nullable', 'string', 'max:253') $true $false 4),
         (Var 'LiveKit secret (optional)' 'LIVEKIT_API_SECRET' 'Shared secret between the API and LiveKit. Leave empty and one is made and kept in data/livekit.secret. Otherwise at least 32 characters (openssl rand -hex 32).' '' @('nullable', 'string', 'min:32', 'max:128') $false $false 5),
-        (Var 'Max file size (bytes)' 'RUSTTALK_FILE_MAX_BYTES' 'Optional cap per file. Empty: owners choose (default 32 MiB).' '' @('nullable', 'integer', 'min:1') $true $true 6),
-        (Var 'Storage per member (bytes)' 'RUSTTALK_FILE_MEMBER_BYTES' 'Optional cap per member. Empty: owners choose.' '' @('nullable', 'integer', 'min:1') $true $true 7),
-        (Var 'Storage per server (bytes)' 'RUSTTALK_FILE_SERVER_BYTES' 'Optional cap for all files. Empty: owners choose.' '' @('nullable', 'integer', 'min:1') $true $true 8),
-        (Var 'File lifetime (seconds)' 'RUSTTALK_FILE_TTL_SECS' 'Optional cap on how long files are kept. Empty: owners choose.' '' @('nullable', 'integer', 'min:1') $true $true 9),
-        (Var 'Messages kept per channel' 'RUSTTALK_MESSAGE_RETAIN' 'Optional cap. 0 keeps everything by default. Empty: no cap.' '' @('nullable', 'integer', 'min:0') $true $true 10),
-        (Var 'Rate limits' 'RUSTTALK_RATE_LIMITS' 'Optional cap: strict, standard or relaxed. Empty: no cap.' '' @('nullable', 'string', 'in:strict,standard,relaxed') $true $true 11)
+        (Var 'Max file size (MiB)' 'RUSTTALK_FILE_MAX_MIB' 'Largest file people can upload. Owners can choose less in Server settings. Empty: owners choose freely. Default 32.' '32' @('nullable', 'integer', 'min:1') $true $true 6),
+        (Var 'Storage per member (MiB)' 'RUSTTALK_FILE_MEMBER_MIB' 'Most storage one member can use. Owners can choose less. Empty: owners choose freely. Default 500.' '500' @('nullable', 'integer', 'min:1') $true $true 7),
+        (Var 'Storage per server (GiB)' 'RUSTTALK_FILE_SERVER_GIB' 'Most storage all files together can use. Owners can choose less. Empty: owners choose freely. Default 5.' '5' @('nullable', 'integer', 'min:1') $true $true 8),
+        (Var 'File lifetime (days)' 'RUSTTALK_FILE_TTL_DAYS' 'Longest time files are kept. Owners can choose less. Empty: owners choose freely. Default 30.' '30' @('nullable', 'integer', 'min:1') $true $true 9),
+        (Var 'Messages kept per channel' 'RUSTTALK_MESSAGE_RETAIN' 'Most messages each channel keeps. Owners can choose less. 0 or empty: owners may keep everything. Default 10000.' '10000' @('nullable', 'integer', 'min:0') $true $true 10),
+        (Var 'Rate limits' 'RUSTTALK_RATE_LIMITS' 'Loosest rate limit owners can pick: strict, standard or relaxed. Empty: owners choose freely. Default standard.' 'standard' @('nullable', 'string', 'in:strict,standard,relaxed') $true $true 11),
+        (Var 'Custom emoji per server' 'RUSTTALK_EMOJI_MAX' 'Most custom emoji a server can have. Default 100.' '100' @('nullable', 'integer', 'min:1') $true $true 12),
+        (Var 'Stickers per server' 'RUSTTALK_STICKER_MAX' 'Most stickers a server can have. Empty: owners choose freely. Default 50.' '50' @('nullable', 'integer', 'min:1') $true $true 13)
     )
 }
 

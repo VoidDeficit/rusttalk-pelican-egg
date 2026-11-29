@@ -1,11 +1,12 @@
 #!/bin/bash
 # RustTalk server install for Pelican. Runs as root in the installer container
 # with the server's files at /mnt/server. Reinstalling updates the programs and
-# start.sh only; data/ (database, server.key, files) and tls/ stay untouched.
+# scripts only; data/ (database, server.key, files), tls/ and backups/ stay.
 set -euo pipefail
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends curl jq openssl ca-certificates tar coreutils >/dev/null
+apt-get install -y -qq --no-install-recommends \
+  curl openssl ca-certificates tar gzip coreutils grep sed perl sqlite3 >/dev/null
 
 cd /mnt/server
 mkdir -p bin data tls caddy
@@ -16,43 +17,18 @@ case "$(uname -m)" in
   aarch64 | arm64) ARCH=arm64 ;;
   *) echo "Unsupported CPU: $(uname -m)"; exit 1 ;;
 esac
-VERSION="${RUSTTALK_VERSION#v}"
 LIVEKIT_VERSION="1.13.11"
 CADDY_VERSION="2.11.4"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "== RustTalk API ${VERSION} (${ARCH}) from ghcr.io/rusttalkcrew/rusttalk-api"
-# No server binary is attached to GitHub releases, so take it out of the
-# official image: fetch the manifest for this CPU, then the layer holding it.
-repo="rusttalkcrew/rusttalk-api"
-token=$(curl -fsSL "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r .token)
-accept="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
-reg() { curl -fsSL -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" "https://ghcr.io/v2/${repo}/$1"; }
-index=$(reg "manifests/${VERSION}")
-digest=$(echo "$index" | jq -r --arg a "$ARCH" '.manifests[]? | select(.platform.os=="linux" and .platform.architecture==$a) | .digest' | head -n1)
-if [ -n "$digest" ]; then manifest=$(reg "manifests/${digest}"); else manifest="$index"; fi
-found=""
-for layer in $(echo "$manifest" | jq -r '.layers | reverse | .[].digest'); do
-  reg "blobs/${layer}" -o "$tmp/layer.tgz"
-  echo "${layer#sha256:}  $tmp/layer.tgz" | sha256sum -c --quiet -
-  if tar -xzf "$tmp/layer.tgz" -C "$tmp" usr/local/bin/rusttalk-api 2>/dev/null; then
-    install -m 755 "$tmp/usr/local/bin/rusttalk-api" bin/rusttalk-api
-    found=1
-    break
-  fi
-done
-[ -n "$found" ] || { echo "rusttalk-api not found in image ${VERSION}"; exit 1; }
+cat > update-api.sh <<'UPDATE'
+@@UPDATE_SH@@
+UPDATE
+chmod 755 update-api.sh
 
-# The API calls LiveKit at the fixed address http://livekit:7880, which only
-# exists in the Compose network. Here LiveKit runs in the same container, so
-# swap the host for "127.0.1": same length, and URL parsers read it as 127.0.0.1.
-if [ "$(LC_ALL=C grep -c -a 'http://livekit:7880/' bin/rusttalk-api)" = 1 ]; then
-  perl -0777 -pi -e 's|http://livekit:7880/|http://127.0.1:7880/|' bin/rusttalk-api
-  echo "Voice control address set to 127.0.0.1."
-else
-  echo "WARNING: could not set the voice control address in this version; start.sh will try a DNS alias."
-fi
+echo "== RustTalk API (${RUSTTALK_VERSION:-latest}) from ghcr.io/rusttalkcrew/rusttalk-api"
+bash ./update-api.sh /mnt/server "${RUSTTALK_VERSION:-latest}"
 
 echo "== LiveKit ${LIVEKIT_VERSION}"
 lk="livekit_${LIVEKIT_VERSION}_linux_${ARCH}.tar.gz"
@@ -87,5 +63,4 @@ cat > start.sh <<'START'
 @@START_SH@@
 START
 chmod 755 start.sh
-echo "$VERSION" > bin/VERSION
-echo "== Done. RustTalk ${VERSION} installed."
+echo "== Done. RustTalk $(cat bin/VERSION) installed."

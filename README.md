@@ -7,7 +7,7 @@ server. Unofficial and not supported by the RustTalk project. The official setup
 |---|---|
 | `egg-rusttalk.json` | The egg (format `PLCN_v3`, current Pelican) |
 | `egg-rusttalk-plcn_v2.json` | Same egg for older Pelican versions |
-| `src/install.sh`, `src/start.sh` | Install and start scripts embedded in the egg |
+| `src/install.sh`, `src/start.sh`, `src/update-api.sh` | Install, start and update scripts embedded in the egg |
 | `src/build-egg.ps1` | Rebuilds both JSON files from `src/` (run it after every change) |
 
 ## What the egg does
@@ -39,10 +39,25 @@ and the installer image is `ghcr.io/pelican-eggs/installers:debian`.
 |---|---|---|
 | `RUSTTALK_IP` | yes | Public IPv4 address of the machine (not `0.0.0.0`). |
 | `RUSTTALK_MEDIA_PORT` | yes | **Exactly** the port of the additional allocation. Pelican does not pass extra allocations to the server on its own. |
-| `RUSTTALK_VERSION` | yes | Defaults to `0.12.0`. To update, change it and click **Reinstall**. |
+| `RUSTTALK_VERSION` | yes | `latest` (default) updates on every restart. `0.12` takes only 0.12.x updates. `0.12.0` stays on that version. |
 | `RUSTTALK_DOMAIN` | no | Leave it empty for IP mode with a self-signed certificate. See Limits. |
 | `LIVEKIT_API_SECRET` | no | Leave it empty and a secret is generated once and kept in `data/livekit.secret`. |
-| File, message and rate limits | no | Empty means the server owner chooses in the server settings. |
+
+### Limits for server owners
+
+Each limit is the highest value the owner can pick in the RustTalk server settings. The owner can always choose less.
+Leave a limit empty to let the owner choose freely. The defaults are RustTalk's own defaults.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RUSTTALK_FILE_MAX_MIB` | 32 | Largest file people can upload, in MiB |
+| `RUSTTALK_FILE_MEMBER_MIB` | 500 | Storage per member, in MiB |
+| `RUSTTALK_FILE_SERVER_GIB` | 5 | Storage for all files together, in GiB |
+| `RUSTTALK_FILE_TTL_DAYS` | 30 | How long files are kept, in days |
+| `RUSTTALK_MESSAGE_RETAIN` | 10000 | Messages kept per channel (0 means no cap) |
+| `RUSTTALK_RATE_LIMITS` | standard | Loosest rate limit: `strict`, `standard` or `relaxed` |
+| `RUSTTALK_EMOJI_MAX` | 100 | Custom emoji per server |
+| `RUSTTALK_STICKER_MAX` | 50 | Stickers per server |
 
 ## After the first start
 
@@ -52,12 +67,24 @@ and the installer image is `ghcr.io/pelican-eggs/installers:debian`.
   to become the owner, and the file is removed afterwards. Every restart replaces a code nobody has used yet.
   Anyone with file access to the Pelican server can read the link, so limit what subusers can see.
 
-## Backups and updates
+## Updates
 
-- **Backup:** stop the server, then back up `data/` (database, `server.key`, encrypted files) and `tls/` (certificate).
-  Without `tls/` the certificate pin changes, and every app has to trust the server again.
-- **Update:** change `RUSTTALK_VERSION`, then click **Reinstall**. A reinstall replaces only the programs and `start.sh`.
-  `data/` and `tls/` stay as they are.
+With `RUSTTALK_VERSION` set to `latest` or to a series like `0.12`, every restart checks ghcr.io for a newer RustTalk
+release and installs it before the server starts:
+
+- The database is backed up to `backups/` first. The last three backups are kept.
+- The previous program stays as `bin/rusttalk-api.previous`.
+- `latest` and a series never go back to an older version.
+- If ghcr.io cannot be reached, the installed version starts as before.
+
+To update automatically, add a schedule under **Schedules**, for example a nightly **Restart** at 4:00.
+LiveKit and Caddy only change when you reinstall with a newer egg version.
+
+## Backups
+
+Stop the server, then back up `data/` (database, `server.key`, encrypted files) and `tls/` (certificate).
+Without `tls/` the certificate pin changes, and every app has to trust the server again. A reinstall replaces only the
+programs and scripts. `data/`, `tls/` and `backups/` stay as they are.
 - **Public IP changed?** Delete `tls/` and reinstall. The pin changes, so old invites stop working.
 
 ## How it works
@@ -80,7 +107,8 @@ through an issue and a pull request with the maintainer.
 1. **A domain with Let's Encrypt** only works when the primary allocation is port **443**. Without port 80, Caddy can only use
    the TLS-ALPN challenge, which arrives on port 443. On most Pelican nodes the panel already uses 443, so use IP mode there.
 2. **Voice uses IPv4 only** (`RUSTTALK_IP`), as in the official Compose setup.
-3. **No server directory** (`rusttalk-index`) **and no automatic updates.** Update by reinstalling.
+3. **No server directory** (`rusttalk-index`). Automatic updates replace only the RustTalk API. A RustTalk release that
+   needs a newer LiveKit or new settings needs a newer version of this egg.
 4. **Unofficial.** New RustTalk versions may add variables or change ports. The LiveKit and Caddy versions are pinned in the
    install script, as in the official Compose file.
 5. LiveKit's internal port 7880 listens on all of the container's interfaces, as in the Compose setup.

@@ -27,6 +27,27 @@ export LIVEKIT_API_KEY=rusttalk LIVEKIT_API_SECRET
 export LIVEKIT_KEYS="rusttalk: ${LIVEKIT_API_SECRET}"
 export RUSTTALK_DATA_DIR=/home/container/data
 
+# Panel limits use friendly units; the API wants bytes and seconds. Empty
+# leaves the limit unset, so owners choose freely.
+to_api() { # <panel variable> <API variable> <factor>
+  local value="${!1:-}"
+  if [ -n "$value" ]; then
+    [[ "$value" =~ ^[0-9]+$ ]] || { echo "$1 must be a whole number"; exit 1; }
+    export "$2=$((value * $3))"
+  fi
+}
+to_api RUSTTALK_FILE_MAX_MIB RUSTTALK_FILE_MAX_BYTES 1048576
+to_api RUSTTALK_FILE_MEMBER_MIB RUSTTALK_FILE_MEMBER_BYTES 1048576
+to_api RUSTTALK_FILE_SERVER_GIB RUSTTALK_FILE_SERVER_BYTES 1073741824
+to_api RUSTTALK_FILE_TTL_DAYS RUSTTALK_FILE_TTL_SECS 86400
+
+# Look for a newer release on every start (RUSTTALK_VERSION latest or a series
+# like 0.12). Without network the installed version keeps running.
+if ! bash ./update-api.sh /home/container "${RUSTTALK_VERSION:-latest}"; then
+  [ -f bin/rusttalk-api ] || { echo "[rusttalk] No RustTalk API installed. Check the network and reinstall."; exit 1; }
+  echo "[rusttalk] Update check failed; starting RustTalk $(cat bin/VERSION 2>/dev/null || echo '?')."
+fi
+
 # The install script points the API's LiveKit address at 127.0.0.1. If that was
 # not possible, map the name "livekit" to this container's own name, which
 # Docker's network DNS knows (experimental).
