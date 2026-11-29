@@ -41,6 +41,7 @@ and the installer image is `ghcr.io/pelican-eggs/installers:debian`.
 | `RUSTTALK_MEDIA_PORT` | yes | **Exactly** the port of the additional allocation. Pelican does not pass extra allocations to the server on its own. |
 | `RUSTTALK_VERSION` | yes | `latest` (default) updates on every restart. `0.12` takes only 0.12.x updates. `0.12.0` stays on that version. |
 | `RUSTTALK_DOMAIN` | no | Leave it empty for IP mode with a self-signed certificate. See Limits. |
+| `RUSTTALK_PUBLIC_ADDRESS` | no | Your domain when your own reverse proxy sits in front, for example `chat.example.com`. See below. |
 | `LIVEKIT_API_SECRET` | no | Leave it empty and a secret is generated once and kept in `data/livekit.secret`. |
 
 ### Limits for server owners
@@ -66,6 +67,21 @@ Leave a limit empty to let the owner choose freely. The defaults are RustTalk's 
 - **Files** contains `owner-invite.txt` with the owner link (`rusttalk://IP:PORT/i/…#…`). Open it in the RustTalk app
   to become the owner, and the file is removed afterwards. Every restart replaces a code nobody has used yet.
   Anyone with file access to the Pelican server can read the link, so limit what subusers can see.
+
+## Behind your own reverse proxy
+
+To serve RustTalk under your own domain through nginx, BunkerWeb, Traefik or similar:
+
+1. Point the proxy at `https://<node IP>:<main port>`. The server speaks HTTPS with its self-signed certificate, so the
+   proxy must not verify the upstream certificate (nginx does not by default).
+2. Forward every path unchanged and allow **WebSockets**. The app uses `/v1/*` and `wss://…/rtc`.
+   Use long timeouts (for example 3600s), and turn off request and response buffering.
+3. Do not let the proxy replace error pages with its own (in BunkerWeb: `REVERSE_PROXY_INTERCEPT_ERRORS=no`). The app needs the API's error answers.
+4. Web application firewalls (ModSecurity) and "bad behavior" bans usually get in the way: messages are encrypted and
+   look random, and normal 401 and 404 answers are part of how the app works.
+5. Set `RUSTTALK_PUBLIC_ADDRESS` to your domain and leave `RUSTTALK_DOMAIN` empty. After a restart, `owner-invite.txt`
+   uses the domain and no certificate pin.
+6. The voice port does not go through the proxy. Keep the second allocation open directly for TCP and UDP.
 
 ## Updates
 

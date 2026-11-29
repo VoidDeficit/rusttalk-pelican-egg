@@ -129,7 +129,21 @@ EOF
 code=$(bin/rusttalk-api owner-invite 2>/dev/null || true)
 id=$(bin/rusttalk-api server-id 2>/dev/null)
 [ "$PORT" = 443 ] && addr="$HOST" || addr="${HOST}:${PORT}"
-if [ -n "$DOMAIN" ]; then link="rusttalk://${addr}/i/${code}#${id}"; else link="rusttalk://${addr}/i/${code}#${id}.$(cat tls/pin)"; fi
+# Behind your own reverse proxy, people connect to its address and its real
+# certificate, so the link carries that address and no pin.
+PUBLIC="${RUSTTALK_PUBLIC_ADDRESS:-}"
+PUBLIC="${PUBLIC#https://}"
+PUBLIC="${PUBLIC%/}"
+PUBLIC="${PUBLIC%:443}"
+if [ -n "$PUBLIC" ]; then
+  [[ "$PUBLIC" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "RUSTTALK_PUBLIC_ADDRESS must look like chat.example.com or chat.example.com:8443"; exit 1; }
+  addr="$PUBLIC"
+  link="rusttalk://${addr}/i/${code}#${id}"
+elif [ -n "$DOMAIN" ]; then
+  link="rusttalk://${addr}/i/${code}#${id}"
+else
+  link="rusttalk://${addr}/i/${code}#${id}.$(cat tls/pin)"
+fi
 if [ -n "$code" ]; then
   (umask 077 && echo "$link" > owner-invite.txt)
   echo "[rusttalk] Server not claimed yet. The owner link is in the file owner-invite.txt."
