@@ -69,6 +69,19 @@ jobs:
           run
           test "$(sudo cat /tmp/server/tls/pin)" = "$pin"
 
+      # The experimental egg must install the experimental image and get the new field.
+      - name: Experimental egg installs the experimental image
+        run: |
+          jq -r .scripts.installation.script egg-rusttalk-experimental.json > /tmp/egg-install-exp.sh
+          mkdir -p /tmp/server-exp
+          docker run --rm -v /tmp/server-exp:/mnt/server -v /tmp/egg-install-exp.sh:/install.sh:ro \
+            -e RUSTTALK_VERSION=experimental -e RUSTTALK_API_REPO=voiddeficit/rusttalk-api \
+            -e RUSTTALK_IP=203.0.113.7 \
+            ghcr.io/pelican-eggs/installers:debian bash /install.sh
+          sudo test -s /tmp/server-exp/bin/rusttalk-api || { echo "no API installed"; exit 1; }
+          grep -q -a 'activity_ct' /tmp/server-exp/bin/rusttalk-api || { echo "not the experimental build"; exit 1; }
+          echo "installed $(cat /tmp/server-exp/bin/VERSION)"
+
       # Resolves and downloads a real release, then runs again to see it is up to date.
       - name: Updater fetches and patches the API
         run: |
