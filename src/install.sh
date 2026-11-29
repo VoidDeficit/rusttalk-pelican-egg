@@ -51,7 +51,7 @@ install -m 755 "$tmp/caddy" bin/caddy
 if [ ! -f tls/cert.pem ]; then
   if [ -z "${RUSTTALK_IP:-}" ]; then echo "Set RUSTTALK_IP before installing."; exit 1; fi
   echo "== Creating self-signed certificate for ${RUSTTALK_IP}"
-  (umask 077 && openssl req -quiet -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+  (umask 077 && openssl req -batch -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
     -days 36500 -subj "/CN=${RUSTTALK_IP}" -addext "subjectAltName=IP:${RUSTTALK_IP}" \
     -keyout tls/key.pem -out tls/cert.pem)
 fi

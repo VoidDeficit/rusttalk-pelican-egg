@@ -45,6 +45,25 @@ jobs:
       - name: ShellCheck
         run: shellcheck -S warning src/install.sh src/start.sh src/update-api.sh
 
+      # Runs the embedded install script in the installer image Pelican uses,
+      # twice: a fresh install, then a reinstall that must keep tls/ and the pin.
+      - name: Install script works in the Pelican installer image
+        run: |
+          jq -r .scripts.installation.script egg-rusttalk.json > /tmp/egg-install.sh
+          mkdir -p /tmp/server
+          run() {
+            docker run --rm -v /tmp/server:/mnt/server -v /tmp/egg-install.sh:/install.sh:ro \
+              -e RUSTTALK_VERSION=latest -e RUSTTALK_IP=203.0.113.7 \
+              ghcr.io/pelican-eggs/installers:debian bash /install.sh
+          }
+          run
+          for f in bin/rusttalk-api bin/livekit-server bin/caddy bin/VERSION tls/cert.pem tls/key.pem tls/pin start.sh update-api.sh; do
+            sudo test -s "/tmp/server/$f" || { echo "missing $f"; exit 1; }
+          done
+          pin=$(sudo cat /tmp/server/tls/pin)
+          run
+          test "$(sudo cat /tmp/server/tls/pin)" = "$pin"
+
       # Resolves and downloads a real release, then runs again to see it is up to date.
       - name: Updater fetches and patches the API
         run: |
